@@ -1,0 +1,6 @@
+{
+  "name": "Color Palette Builder",
+  "description": "A dense desktop-grade color palette editor with an interactive HSV color wheel, ARGB hex codes, bidirectional entry transfer, filtering, and export tools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
