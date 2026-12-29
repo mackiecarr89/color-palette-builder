@@ -81,6 +81,67 @@ export function parseColorString(input: string): RGBA | null {
   return null;
 }
 
+/**
+ * Parse the literal sRGB hex/rgb subset supported by CSS/SCSS imports.
+ * Unlike the editor's native ARGB strings and byte-alpha picker output,
+ * CSS uses #RRGGBBAA and a normalized (0–1 or percentage) alpha channel.
+ */
+function parseCssColorString(input: string): RGBA | null {
+  const raw = input.trim();
+  const hex = raw.match(/^#([\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i);
+  if (hex) {
+    const value = hex[1];
+    const expanded = value.length <= 4
+      ? [...value].map((digit) => digit + digit).join('')
+      : value;
+    return {
+      r: parseInt(expanded.slice(0, 2), 16),
+      g: parseInt(expanded.slice(2, 4), 16),
+      b: parseInt(expanded.slice(4, 6), 16),
+      a: expanded.length === 8 ? parseInt(expanded.slice(6, 8), 16) : 255,
+    };
+  }
+
+  const rgb = raw.match(/^rgba?\(([\s\S]*)\)$/i);
+  if (!rgb) return null;
+
+  // CSS has two RGB syntaxes: comma-separated legacy channels (optional
+  // comma alpha), and space-separated modern channels (optional slash alpha).
+  // Do not accept a mixture of the two, or partial numeric tokens.
+  const body = rgb[1].trim();
+  const legacy = body.includes(',');
+  const parts = legacy ? body.split(',').map((part) => part.trim()) : body.split('/');
+  if (legacy ? parts.length !== 3 && parts.length !== 4 : parts.length > 2) return null;
+  const channels = legacy ? parts.slice(0, 3) : parts[0].trim().split(/\s+/);
+  const alpha = legacy ? parts[3] : parts[1]?.trim();
+  if (channels.length !== 3) return null;
+  if (legacy && channels.some((channel) => channel.endsWith('%') !== channels[0].endsWith('%'))) {
+    return null;
+  }
+
+  const parseNumber = (token: string): number | null => {
+    if (!/^[+-]?(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?%?$/i.test(token)) return null;
+    const number = parseFloat(token);
+    return Number.isFinite(number) ? number : null;
+  };
+  const rgbByte = (token: string): number | null => {
+    const number = parseNumber(token);
+    if (number === null) return null;
+    return Math.round(clamp(token.endsWith('%') ? (number / 100) * 255 : number, 0, 255));
+  };
+  const [r, g, b] = channels.map(rgbByte);
+  if (r === null || g === null || b === null) return null;
+
+  let a = 255;
+  if (alpha !== undefined) {
+    const number = parseNumber(alpha);
+    if (number === null) return null;
+    // CSS's integer 1 is fully opaque, not one byte of opacity.
+    a = Math.round(clamp(alpha.endsWith('%') ? number / 100 : number, 0, 1) * 255);
+  }
+  return { r, g, b, a };
+}
+
 export function argbHexToRgba(hex: string): RGBA {
   return parseColorString(hex) ?? { r: 75, g: 140, b: 255, a: 255 };
 }
@@ -534,12 +595,15 @@ export function parseImportedPalette(text: string): {
     }
   }
 
-  // 2. Try CSS / SCSS variables (--name: #hex; or $name: #hex;)
+  // 2. Try CSS / SCSS variables. Strip comments before reading declarations
+  // and accept the optional final semicolon. Keep CSS parsing separate from
+  // .cpb, JSON and plain ARGB lists so existing native colours do not change.
   const cssEntries: Omit<ColorEntry, 'id' | 'order'>[] = [];
-  const cssRegex = /(?:--|\$)([a-zA-Z0-9_-]+)\s*:\s*([^;]+);/g;
+  const cssSource = trimmed.replace(/\/\*[\s\S]*?\*\//g, ' ');
+  const cssRegex = /(?:--|\$)([a-zA-Z0-9_-]+)\s*:\s*([^;{}]*)(?:;|(?=}|$))/g;
   let match: RegExpExecArray | null;
-  while ((match = cssRegex.exec(trimmed)) !== null) {
-    const rgba = parseColorString(match[2].trim());
+  while ((match = cssRegex.exec(cssSource)) !== null) {
+    const rgba = parseCssColorString(match[2].trim());
     if (rgba) {
       const prettyName = match[1]
         .replace(/[-_]+/g, ' ')
@@ -554,6 +618,10 @@ export function parseImportedPalette(text: string): {
     }
   }
   if (cssEntries.length > 0) return { entries: cssEntries };
+  // A recognized stylesheet with unsupported values is not a native hex
+  // list. Falling through could silently reorder CSS alpha or import a
+  // gradient's stops as unrelated swatches.
+  if (/(?:--|\$)[a-zA-Z0-9_-]+\s*:/.test(trimmed)) return null;
 
   // 3. Try plain list of hex codes
   const hexMatches = trimmed.match(/#[0-9a-fA-F]{6,8}\b/g);

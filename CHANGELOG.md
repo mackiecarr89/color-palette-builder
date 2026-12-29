@@ -2,6 +2,15 @@
 
 All notable changes to **Color Palette Builder** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- CSS and SCSS imports now interpret eight-digit hex as `#RRGGBBAA`, four-digit hex as `#RGBA`, and numeric CSS alpha as a 0–1 value. Native `.cpb`, JSON and picker ARGB/byte-alpha formats remain unchanged.
+- CSS variable imports ignore comments and accept an omitted final semicolon. Unsupported declarations no longer fall back to the native hex-list importer.
+
+### Tests
+- Added dependency-free colour-import regression tests; run `npm test` with Node.js 22.18+ (or Node.js 24).
+
 ## [1.0.0] - 2026-12-21
 
 ### Added
